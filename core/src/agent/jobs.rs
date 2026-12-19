@@ -939,6 +939,17 @@ fn refresh_page(store: &Store, page: Vec<Value>) -> Result<Vec<Value>> {
         .collect()
 }
 
+/// A whole number from the UI. JavaScript has only doubles, so one above 2^53
+/// (`createdOrder`, in nanoseconds) comes back from it as a float.
+fn whole(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n < u64::MAX as f64)
+            .map(|n| n as u64)
+    })
+}
+
 fn bounded_projection_jobs(jobs: &[Value]) -> Result<()> {
     if jobs.len() > 40 {
         return Err("agent_invalid_jobs");
@@ -956,7 +967,7 @@ fn bounded_projection_jobs(jobs: &[Value]) -> Result<()> {
                     }
                 }
                 "created" | "createdOrder" | "updated" | "pid" | "displayVersion" => {
-                    value.as_u64().ok_or("agent_invalid_jobs")?;
+                    whole(value).ok_or("agent_invalid_jobs")?;
                 }
                 "resultReady" | "canContinue" | "stopUnconfirmed" => {
                     value.as_bool().ok_or("agent_invalid_jobs")?;
@@ -1035,9 +1046,8 @@ pub fn projection(params: &Value) -> Result<Value> {
     let mut accounts: std::collections::BTreeMap<String, serde_json::Map<String, Value>> =
         std::collections::BTreeMap::new();
     let order = |j: &Value| {
-        j["createdOrder"].as_u64().unwrap_or(
-            j["created"]
-                .as_u64()
+        whole(&j["createdOrder"]).unwrap_or(
+            whole(&j["created"])
                 .unwrap_or(0)
                 .saturating_mul(1_000_000_000),
         )
@@ -1323,6 +1333,17 @@ mod tests {
             1
         );
     }
+    #[test]
+    fn projection_takes_created_order_as_the_ui_returns_it() {
+        let job = |order: Value| json!({"id":"a","accountId":"a","kind":"message","messageId":"1","messageIds":["1"],"state":"done","createdOrder":order});
+        for order in [json!(1797544062591600061u64), json!(1797544062591600061u64 as f64)] {
+            assert!(projection(&json!({"jobs":[job(order)],"accountId":"a"})).is_ok());
+        }
+        for order in [json!(1.5), json!(-1.0), json!("1")] {
+            assert!(projection(&json!({"jobs":[job(order)],"accountId":"a"})).is_err());
+        }
+    }
+
     #[test]
     fn projection_refuses_amplifying_metadata_before_building_maps() {
         let many = json!({"id":"one","accountId":"a","messageIds":vec!["x";21]});

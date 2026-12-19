@@ -12,8 +12,9 @@ import {
   type NoticeItem, type SegmentOption,
 } from "../../ui";
 import { app } from "../../app/store";
-import { registerCommand } from "../../keys/commands";
+import { hasCommand, registerCommand, runCommand } from "../../keys/commands";
 import { openMovePicker } from "../mailbox";
+import { assistant } from "../assistant/store";
 import * as Keys from "../../keys/keymap";
 import { listStore } from "../list/store";
 import { actionName } from "../../mail/listModel";
@@ -275,6 +276,17 @@ function Footer(props: { compact: boolean }) {
   const reply = () => <ToolButton label="Reply" icon="reply" iconOnly shortcut="r" onPress={() => reader.compose("reply")} />;
   const replyAll = () => <ToolButton label="Reply all" icon="replyAll" iconOnly shortcut="a" onPress={() => reader.compose("replyAll")} />;
   const forward = () => <ToolButton label="Forward" icon="forward" iconOnly shortcut="f" onPress={() => reader.compose("forward")} />;
+  const askAI = () => (
+    <ToolButton
+      testID="reader-ask-ai"
+      label="Ask AI about this message..."
+      icon="sparkles"
+      iconOnly
+      shortcut="alt+g"
+      disabled={!assistant.available()}
+      onPress={() => runCommand("askAgent")}
+    />
+  );
   const archive = () => (
     <If when={caps().archive}>
       <ToolButton
@@ -333,9 +345,18 @@ function Footer(props: { compact: boolean }) {
         <ActionBarSpacer />
       </If>
       {trash()}
-      <If when={reader.hasHtml() || readerPrefs.zoom() !== 1 || caps().web}>
+      <If when={hasCommand("askAgent") || reader.hasHtml() || readerPrefs.zoom() !== 1 || caps().web}>
         <ActionBarSpacer />
         <MenuButton testID="reader-more" label="More actions" icon="more" iconOnly placement="top" align="end">
+          <If when={hasCommand("askAgent")}>
+            <MenuItem
+              testID="reader-ask-ai"
+              label="Ask AI about this message..."
+              shortcut="alt+g"
+              disabled={!assistant.available()}
+              onSelect={() => runCommand("askAgent")}
+            />
+          </If>
           <If when={reader.hasHtml()}>
             <MenuLabel label="Show this message as" />
             <Each of={MODES} key={(m) => m.value}>
@@ -351,7 +372,7 @@ function Footer(props: { compact: boolean }) {
             </Each>
           </If>
           <If when={readerPrefs.zoom() !== 1}>
-            <If when={reader.hasHtml()}>
+            <If when={hasCommand("askAgent") || reader.hasHtml()}>
               <MenuSeparator />
             </If>
             <MenuItem
@@ -362,7 +383,7 @@ function Footer(props: { compact: boolean }) {
             />
           </If>
           <If when={caps().web}>
-            <If when={reader.hasHtml() || readerPrefs.zoom() !== 1}>
+            <If when={hasCommand("askAgent") || reader.hasHtml() || readerPrefs.zoom() !== 1}>
               <MenuSeparator />
             </If>
             <MenuItem label="Open in browser..." icon="external-link" shortcut="b" onSelect={() => void listStore.openInBrowser(id())} />
@@ -387,6 +408,12 @@ function Footer(props: { compact: boolean }) {
           {move()}
           {trash()}
         </ActionBarGroup>
+        <If when={hasCommand("askAgent")}>
+          <ActionBarSeparator />
+          <ActionBarGroup label="AI">
+            {askAI()}
+          </ActionBarGroup>
+        </If>
         <ActionBarSpacer />
         {/* The body's zoom, shown only while it is not 100%: a zoom nobody can
             see reads as a broken font size. Pressing it (or Ctrl+0) resets. */}

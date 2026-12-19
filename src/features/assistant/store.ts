@@ -9,14 +9,23 @@ import {
 } from "../../mail/agent";
 import { host } from "./host";
 import { app } from "../../app/store";
-import { agentAvailable, answerAgent, askAgent, askAgentDraft, askAgentMany, cancelContext, contextBusy, contextError, diagnose, runner } from "./service";
+import {
+  agentAvailable, answerAgent, askAgent, askAgentCalendar, askAgentDraft, askAgentMany, askAgentMailbox,
+  cancelContext, contextBusy, contextError, diagnose, mailboxSearchBusy, runner,
+} from "./service";
 import { aiSettings } from "./settings";
 import { ownedIds } from "../../mail/unified";
 import { toast } from "../../ui";
 
 export type DockTarget =
-  | { kind: "mail"; accountId: string; ids: string[]; subject: string }
+  | { kind: "mail"; accountId: string; ids: string[]; subject: string; syntheticScope?: "contacts" }
+  | { kind: "mailbox"; accountId: string; mailbox: string; query: string; subject: string }
+  | { kind: "calendar"; accountId: string; account: string; key: string; subject: string; threadContext: string }
   | { kind: "draft"; accountId: string; draftKey: string; subject: string };
+
+function syntheticTarget(target: DockTarget | null): boolean {
+  return target?.kind === "calendar" || (target?.kind === "mail" && target.syntheticScope === "contacts");
+}
 
 const openSignal = signal(false);
 const targetSignal = signal<DockTarget | null>(null);
@@ -25,6 +34,7 @@ const viewedJobId = signal("");
 const viewedConversationId = signal("");
 const ignoredJobId = signal("");
 const input = signal("");
+const includeContactsSignal = signal(false);
 const localError = signal("");
 const submitted = signal({ prompt: "", input: "", jobId: "", scope: "" });
 const sentProposals = signal<Record<string, true>>({});
@@ -44,9 +54,12 @@ function draftFields(): DraftFields | null {
 const scope = computed(() => {
   const target = targetSignal();
   if (!target) return "";
-  return target.kind === "draft"
-    ? JSON.stringify(["draft", target.accountId, target.draftKey])
-    : JSON.stringify(["mail", target.accountId, target.ids.slice().sort()]);
+  if (target.kind === "draft") return JSON.stringify(["draft", target.accountId, target.draftKey]);
+  if (target.kind === "mailbox") return JSON.stringify(["mailbox", target.accountId, target.mailbox, target.query]);
+  if (target.kind === "calendar") return JSON.stringify(["calendar", target.accountId, target.key]);
+  const mailScope: Array<string | string[]> = ["mail", target.accountId, target.ids.slice().sort()];
+  if (target.syntheticScope) mailScope.push(target.syntheticScope);
+  return JSON.stringify(mailScope);
 });
 
 const defaultJob = computed<AgentJob | null>(() => {
@@ -59,6 +72,8 @@ const defaultJob = computed<AgentJob | null>(() => {
     const reply = fields && fields.replyMessageId ? runner.jobFor(String(fields.replyMessageId), target.accountId) : null;
     return fields && canUseDraftChat(reply, fields) ? reply : null;
   }
+  if (target.kind === "mailbox") return null;
+  if (target.kind === "calendar") return runner.jobFor(target.key, target.accountId);
   if (target.ids.length > 1) return runner.selectionJob(target.ids, target.accountId);
   return target.ids[0] ? runner.jobFor(target.ids[0], target.accountId) : null;
 });
@@ -66,9 +81,10 @@ const defaultJob = computed<AgentJob | null>(() => {
 const historyJobs = computed<AgentJob[]>(() => {
   const target = targetSignal();
   if (!target) return [];
-  return target.kind === "draft"
-    ? runner.historyFor(target.accountId, [], target.draftKey)
-    : runner.historyFor(target.accountId, target.ids, "");
+  if (target.kind === "draft") return runner.historyFor(target.accountId, [], target.draftKey);
+  if (target.kind === "mailbox") return [];
+  if (target.kind === "calendar") return runner.historyFor(target.accountId, [target.key], "");
+  return runner.historyFor(target.accountId, target.ids, "");
 });
 
 const job = computed<AgentJob | null>(() => {
@@ -102,19 +118,28 @@ const errorText = computed(() => localError() || contextError() || runner.lastEr
 
 export const pending = new PendingQueue({
   jobs: () => runner.jobs(),
-  starting: () => runner.starting() || contextBusy(),
+  starting: () => runner.starting() || contextBusy() || mailboxSearchBusy(),
   error: () => contextError() || runner.lastError(),
-  answer: (jobId, text, fields) => answerAgent(jobId, text, fields),
+  answer: (jobId, text, fields) => answerAgent(jobId, text, fields, syntheticTarget(targetSignal())),
   draftFields: () => draftFields(),
 });
 
 const working = computed(() => {
   const s = submitted();
   pending.version();
-  return isActive(job()) || runner.starting() || contextBusy()
+  return isActive(job()) || runner.starting() || contextBusy() || mailboxSearchBusy()
     || (s.scope === scope() && s.prompt !== "" && errorText() === "")
     || (pending.visibleHere && pending.dispatching);
 });
+
+/** Cancels an in-flight ask and hand its text back instead of leaving the
+ * dock permanently "working" with no job and no error. */
+function cancelAsk() {
+  if (!cancelContext()) return;
+  const s = submitted();
+  if (s.prompt !== "" && s.scope === scope() && input() === "") input.set(s.input);
+  submitted.set({ prompt: "", input: "", jobId: "", scope: "" });
+}
 
 function watchJob() {
   const current = job();
@@ -147,6 +172,10 @@ export const assistant = {
   setInput(value: string) {
     input.set(value);
   },
+  includeContacts: () => includeContactsSignal(),
+  setIncludeContacts(value: boolean) {
+    includeContactsSignal.set(value === true);
+  },
   errorText: () => errorText(),
   working: () => working(),
   focusTick: () => focusTick(),
@@ -177,8 +206,13 @@ export const assistant = {
     if (!owned) return;
     const target: DockTarget = { kind: "mail", accountId: owned.accountId, ids: owned.ids, subject: String(subject || "") };
     const before = targetSignal();
+    const changed = !before || before.kind !== "mail" || before.accountId !== target.accountId
+      || before.ids.join("\n") !== target.ids.join("\n") || before.syntheticScope !== target.syntheticScope;
+    // Re-pressing Alt+G on the same message must not cancel its own pending
+    // context read; only a real target change invalidates the old ask.
+    if (changed) cancelAsk();
     batch(() => {
-      if (!before || before.kind !== "mail" || before.accountId !== target.accountId || before.ids.join("\n") !== target.ids.join("\n")) {
+      if (changed) {
         input.set("");
         resetConversationView();
         pending.clear();
@@ -195,6 +229,7 @@ export const assistant = {
       toast({ title: "Select messages from one mailbox at a time", kind: "error" });
       return;
     }
+    cancelAsk();
     batch(() => {
       resetConversationView();
       input.set("");
@@ -203,17 +238,60 @@ export const assistant = {
     });
     assistant.show(restore);
   },
+  /** Opens a chat that will search one standard mailbox on the first ask. */
+  openForMailbox(accountId: string, mailbox: string, query: string, restore?: () => void) {
+    if (!accountId) {
+      toast({ title: "Choose one account before asking AI to search mail", kind: "error" });
+      return;
+    }
+    const clean = String(query || "").trim();
+    if (clean.length > 512) {
+      toast({ title: "Search text is too long for AI. Use 512 characters or fewer.", kind: "error" });
+      return;
+    }
+    cancelAsk();
+    batch(() => {
+      resetConversationView();
+      input.set("");
+      includeContactsSignal.set(false);
+      pending.clear();
+      targetSignal.set({
+        kind: "mailbox", accountId, mailbox: String(mailbox || "inbox"), query: clean,
+        subject: clean ? `Search · ${clean}` : `Mailbox · ${String(mailbox || "inbox")}`,
+      });
+    });
+    assistant.show(restore);
+  },
+  /** Opens a read-only chat over the calendar's loaded visible range. */
+  openForCalendar(restore?: () => void) {
+    const context = host().calendarContext();
+    if (!context || !host().hasAccount(context.accountId)) {
+      toast({ title: "Calendar AI needs one account, a loaded range and account-owned events; unified view is not shared", kind: "error" });
+      return;
+    }
+    cancelAsk();
+    batch(() => {
+      resetConversationView();
+      input.set("");
+      pending.clear();
+      targetSignal.set({ kind: "calendar", ...context });
+    });
+    assistant.show(restore);
+  },
   /** Opens the dock about the draft open in the editor. */
   openForDraft(restore?: () => void) {
     const fields = host().composer.fields();
     if (!fields || !fields.draftKey) return;
     const before = targetSignal();
+    const accountId = String(fields.accountId);
+    const changed = !before || before.kind !== "draft" || before.draftKey !== fields.draftKey || before.accountId !== accountId;
+    if (changed) cancelAsk();
     batch(() => {
-      if (!before || before.kind !== "draft" || before.draftKey !== fields.draftKey) {
+      if (changed) {
         resetConversationView();
         input.set("");
       }
-      targetSignal.set({ kind: "draft", accountId: String(fields.accountId), draftKey: String(fields.draftKey), subject: String(fields.subject || "") });
+      targetSignal.set({ kind: "draft", accountId, draftKey: String(fields.draftKey), subject: String(fields.subject || "") });
     });
     assistant.show(restore);
   },
@@ -230,7 +308,7 @@ export const assistant = {
   close() {
     if (!openSignal()) return;
     openSignal.set(false);
-    cancelContext();
+    cancelAsk();
     const restore = returnFocus;
     returnFocus = null;
     if (restore) setTimeout(restore, 0);
@@ -267,6 +345,7 @@ export const assistant = {
       viewedJobId.set("");
       viewedConversationId.set("");
       historyMode.set(false);
+      submitted.set({ prompt: "", input: "", jobId: "", scope: "" });
       if (!preserveInput) input.set("");
       localError.set("");
       contextError.set("");
@@ -276,6 +355,10 @@ export const assistant = {
   },
   /** Escape over a running request; false when nothing ran. */
   interrupt(): boolean {
+    if (mailboxSearchBusy() || contextBusy()) {
+      cancelAsk();
+      return true;
+    }
     const current = job();
     if (!isActive(current)) return false;
     pending.pause();
@@ -351,15 +434,32 @@ export const assistant = {
       localError.set("Open the draft to ask about it.");
       return false;
     }
-    const accepted = current
-      ? answerAgent(String(current.id), prompt, fields)
-      : fields
-        ? askAgentDraft(fields, prompt)
-        : target.kind === "mail" && target.ids.length > 1
-          ? askAgentMany(target.ids, prompt, target.accountId)
-          : target.kind === "mail"
-            ? await askAgent(target.ids[0], prompt, target.accountId)
-            : false;
+    let accepted = false;
+    if (current) {
+      accepted = answerAgent(String(current.id), prompt, fields, syntheticTarget(target));
+    } else if (fields) {
+      accepted = askAgentDraft(fields, prompt);
+    } else if (target.kind === "mailbox") {
+      const searchScope = scope();
+      const found = await askAgentMailbox(target.accountId, target.mailbox, target.query, prompt, includeContactsSignal());
+      // Closing or changing the chat while mail.list/contacts.suggest was in
+      // flight cancels the service serial; never let a stale answer retarget
+      // the dock or clear a newer draft of the owner's input.
+      if (!openSignal() || targetSignal() !== target || scope() !== searchScope) return false;
+      if (found) {
+        accepted = true;
+        // The search now has stable scope ids, so follow-ups and History
+        // use the same conversation as any other multi-message chat.
+        targetSignal.set({ kind: "mail", accountId: found.accountId, ids: found.ids, subject: found.subject || target.subject, syntheticScope: found.syntheticScope });
+        pending.currentScope = scope();
+      }
+    } else if (target.kind === "calendar") {
+      accepted = askAgentCalendar(target, prompt);
+    } else if (target.kind === "mail" && target.ids.length > 1) {
+      accepted = askAgentMany(target.ids, prompt, target.accountId);
+    } else if (target.kind === "mail") {
+      accepted = await askAgent(target.ids[0], prompt, target.accountId);
+    }
     if (!accepted) {
       if (!errorText()) localError.set("AI could not start. Check the message and try again.");
       return false;
@@ -409,6 +509,7 @@ export const assistant = {
 
   /** A new AI selection starts fresh chats: forget the queued messages. */
   selectionChanged() {
+    cancelAsk();
     pending.clear();
     batch(() => {
       submitted.set({ prompt: "", input: "", jobId: "", scope: "" });

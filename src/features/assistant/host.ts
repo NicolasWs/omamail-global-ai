@@ -10,6 +10,17 @@ import type { DraftFields, ProposalEnvelope } from "../../mail/agent";
 /** A list row as the backend returned it: what `agent.context` reads. */
 export type MessageSummary = Record<string, unknown> & { id: string };
 
+/** A bounded, read-only calendar snapshot for the existing agent payload. */
+export interface CalendarContext {
+  accountId: string;
+  account: string;
+  /** Stable synthetic scope key, namespaced so it cannot name a provider message. */
+  key: string;
+  subject: string;
+  /** Scope statement followed by the JSON-encoded event snapshot. */
+  threadContext: string;
+}
+
 /** The delivery of one proposal sent through the outbox, as the outbox says it. */
 export type DeliveryState = "" | "queued" | "sending" | "sent" | "failed" | "cancelled" | "unknown";
 
@@ -44,6 +55,8 @@ export interface AssistantHost {
   summary(accountId: string, messageId: string): MessageSummary | null;
   /** The reader's plain body text when that message is open, else "". */
   bodyText(accountId: string, messageId: string): string;
+  /** The calendar's loaded visible range, or null when it cannot be shared. */
+  calendarContext(): CalendarContext | null;
   /** The reply the app would write to that message: sender, recipients and
    * thread fields chosen by the app, never by the model. null: no reply. */
   replyEnvelope(accountId: string, messageId: string): Promise<ProposalEnvelope | null>;
@@ -57,6 +70,7 @@ function none(): AssistantHost {
     mailboxKey: () => "",
     summary: () => null,
     bodyText: () => "",
+    calendarContext: () => null,
     replyEnvelope: async () => null,
     composer: {
       fields: () => null,

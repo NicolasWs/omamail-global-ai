@@ -91,3 +91,86 @@ test("the status line is 28 tall, holds the sidebar's toggle, and leaves the add
   await app.waitFor("id:account-switcher");
   assertGuarded(guard);
 });
+
+
+test("the header and reader AI buttons open and close the current message chat", async () => {
+  const { app, guard } = await openGuarded("./WholeApp.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("text:Ada Lovelace");
+  await app.keyboard.press("enter");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor("text:Planning for the winter release");
+  await app.waitFor("id:reader-ask-ai");
+  await app.press("id:reader-ask-ai");
+  await app.waitFor("id:assistant-dock");
+  await app.press("id:header-ask-ai");
+  await app.waitFor("id:assistant-dock", { state: "gone" });
+  await app.press("id:header-ask-ai");
+  await app.waitFor("id:assistant-dock");
+  assertGuarded(guard);
+});
+
+test("the selection bar asks AI about every ticked message", async () => {
+  const { app, guard } = await openGuarded("./WholeApp.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("text:Ada Lovelace");
+  await app.keyboard.press("enter");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor("text:Planning for the winter release");
+  await app.keyboard.press("x");
+  await app.keyboard.press("j");
+  await app.keyboard.press("x");
+  await app.waitFor("text:2 selected");
+  await app.waitFor("id:selection-ask-ai");
+  await app.press("id:selection-ask-ai");
+  await app.waitFor("id:assistant-dock");
+  await app.waitFor("text:AI · 2 messages");
+  assertGuarded(guard);
+});
+
+
+test("the header AI button opens the current mailbox search scope", async () => {
+  const { app, guard } = await openGuarded("./WholeApp.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("text:Ada Lovelace");
+  await app.type("id:header-search", "invoice");
+  await app.keyboard.press("enter");
+  await app.hover("id:header-ask-ai");
+  await app.press("id:header-ask-ai");
+  await app.waitFor("id:assistant-dock");
+  await app.waitFor("id:assistant-include-contacts");
+  await app.press("id:assistant-include-contacts");
+  expect(String(app.accessibility("id:assistant-include-contacts")?.checked)).toBe("true");
+  expect(app.accessibility("id:assistant-title")?.name).toBe("AI · Search · invoice");
+  assertGuarded(guard);
+});
+
+test("Calendar AI opens only the loaded visible-range snapshot", async () => {
+  const { app, guard } = await openGuarded("./WholeApp.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("text:Ada Lovelace");
+  await app.keyboard.press("mod+shift+h");
+  await app.keyboard.press("alt+c");
+  await app.waitFor("id:calendar-view");
+  await app.waitFor("text:Design review");
+  await app.waitFor("id:calendar-ask-ai");
+  await app.press("id:calendar-ask-ai");
+  await app.waitFor("id:assistant-dock");
+  const title = String(app.accessibility("id:assistant-title")?.name ?? "");
+  expect(title.startsWith("AI · Calendar · ")).toBe(true);
+  expect(title).toContain(" → ");
+  expect(title.endsWith(" · 8/8 events")).toBe(true);
+  assertGuarded(guard);
+});
+
+test("the event composer keeps pointer and keyboard AI entry points closed", async () => {
+  const { app, guard } = await openGuarded("./WholeApp.tsx", { width: 1280, height: 800, platform: "macos" });
+  await app.waitFor("text:Ada Lovelace");
+  await app.keyboard.press("mod+shift+h");
+  await app.keyboard.press("alt+c");
+  await app.waitFor("id:calendar-view");
+  await app.waitFor("text:Design review");
+  await app.keyboard.press("c");
+  await app.waitFor("id:event-composer");
+  expect(app.enabled("id:calendar-ask-ai")).toBe(false);
+  if (app.shows("id:header-ask-ai")) expect(app.enabled("id:header-ask-ai")).toBe(false);
+  await app.keyboard.press("alt+g");
+  expect(app.shows("id:assistant-dock")).toBe(false);
+  assertGuarded(guard);
+});

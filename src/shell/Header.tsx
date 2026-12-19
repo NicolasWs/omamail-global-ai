@@ -4,6 +4,7 @@
 // App.qml's `header`. Hidden while composing: the draft has its own bar.
 import { cleanup, signal, Text, View, type JSX } from "nsh";
 import { app } from "../app/store";
+import { assistant } from "../features/assistant/store";
 import { hasCommand, keyReport, runCommand } from "../keys/commands";
 import { Button, cx, LINE, sizedBox, TEXT, TitleBar, ToolButton, Tooltip, uiScale } from "../ui";
 import { AppMenu } from "./AppMenu";
@@ -42,6 +43,7 @@ export function Header(props: HeaderProps) {
   const mailTools = () => !app.showPage() && !app.composing() && !app.calendarVisible();
   const ready = () => app.accounts().length > 0;
   const loading = () => keyReport().listLoading === true;
+  const aiEnabled = () => assistant.open() || ready();
   return (
     <View onLayout={(e) => height.set(e.bounds.size.height)}>
     <TitleBar title={props.mode === "compact" ? null : "Omamail"} class={cx(sizedBox("h-11", "h", 44), LINE.divider)}>
@@ -69,6 +71,21 @@ export function Header(props: HeaderProps) {
                 disabled={!ready() || loading() || !hasCommand("refresh")}
                 shortcut="f5"
                 onPress={() => runCommand("refresh")}
+              />
+            </ReleasesSearch>
+            <ReleasesSearch>
+              <ToolButton
+                testID="header-ask-ai"
+                icon="sparkles"
+                iconOnly
+                label={assistant.open() ? "Close AI" : "Ask AI..."}
+                selected={assistant.open()}
+                disabled={!ready() || !assistant.available() || !hasCommand("askAgent") || !aiEnabled() || app.navOverlay()?.kind === "eventComposer"}
+                shortcut="alt+g"
+                onPress={() => {
+                  if (assistant.open()) assistant.close();
+                  else runCommand("askAgent");
+                }}
               />
             </ReleasesSearch>
             <ReleasesSearch>

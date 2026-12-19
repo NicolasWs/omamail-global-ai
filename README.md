@@ -70,6 +70,7 @@ The change applies without a restart. Elsewhere the base size is 14. To enlarge 
 
 ## Help and contributing
 
+- [Global AI prototype](GLOBAL-AI.md): custom features, boundaries, build steps, and verification
 - [How the app links its mail library, the standalone CLI and releases](docs/BACKEND-RUNTIME.md)
 - [Contributing](CONTRIBUTING.md): run from source, the repository layout, tests and pull request rules
 

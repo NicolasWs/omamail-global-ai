@@ -4,6 +4,7 @@
 // file draws them and answers the list's keys.
 import { effect, List, signal, Text, untracked, View, type ListRef } from "nsh";
 import { app } from "../../app/store";
+import { assistant } from "../assistant/store";
 import * as M from "../../mail/listModel";
 import { registerCommand, reportKeyState } from "../../keys/commands";
 import {
@@ -120,6 +121,15 @@ export function MessageList() {
             <ToolButton iconOnly icon="unread" label="Mark unread" shortcut="shift-u" onPress={() => listStore.act("markUnread")} />
             <ToolButton iconOnly icon="star" label={listStore.keyAction("star") === "unstar" ? "Unstar" : "Star"} shortcut="s"
               onPress={() => listStore.actSlot("star")} />
+            <ToolButton
+              testID="selection-ask-ai"
+              iconOnly
+              icon="sparkles"
+              label="Ask AI about selected messages..."
+              shortcut="alt+g"
+              disabled={!assistant.available()}
+              onPress={() => assistant.openForSelection(app.checked(), app.accountId())}
+            />
             <ToolButton label="Clear" icon="close" onPress={() => listStore.clearChecks()} />
           </ActionBarGroup>
         </ActionBar>

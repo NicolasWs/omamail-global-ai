@@ -9,7 +9,7 @@ import { COMMAND_LABELS, commandMatches, historyLabel, historyParts, isActive, p
 import { app } from "../../app/store";
 import { registerCommand, registerEscape, reportKeyState } from "../../keys/commands";
 import {
-  Button, EmptyPane, Icon, IconButton, ListItem, RADIUS, SPLIT_HIT, SplitHandle, TEXT, Textarea, ToolButton, cx, DURATION, DISTANCE, enterRise,
+  Button, Checkbox, EmptyPane, Icon, IconButton, ListItem, RADIUS, SPLIT_HIT, SplitHandle, TEXT, Textarea, ToolButton, cx, DURATION, DISTANCE, enterRise,
   KeyHints, LINE, scaled, sizedBox, type KeyHint, type TextareaRef,
 } from "../../ui";
 import { ChatText } from "./ChatText";
@@ -42,10 +42,18 @@ function glide() {
 
 /** Asks about what the owner is looking at: the draft, the ticked rows or the open message. */
 export function askAboutCurrent() {
+  // The event editor has its own key context; Alt+G is deliberately unbound
+  // there, so pointer entry points must not bypass that boundary.
+  if (app.navOverlay()?.kind === "eventComposer") return;
   if (app.composing()) {
     if (assistant.open() && assistant.target()?.kind === "draft") return assistant.show();
     glide();
     return assistant.openForDraft();
+  }
+  if (app.calendarVisible()) {
+    if (assistant.open() && assistant.target()?.kind === "calendar") return assistant.show();
+    glide();
+    return assistant.openForCalendar();
   }
   const checked = app.checked();
   if (checked.length > 1) {
@@ -53,7 +61,10 @@ export function askAboutCurrent() {
     return assistant.openForSelection(checked, app.accountId());
   }
   const id = app.selectedId();
-  if (id === "") return;
+  if (id === "") {
+    glide();
+    return assistant.openForMailbox(app.accountId(), app.mailbox(), app.query());
+  }
   const summary = host().summary(app.accountId(), id);
   glide();
   assistant.openFor(id, String((summary && (summary as any).subject) || ""), app.accountId());
@@ -136,6 +147,13 @@ export function AssistantDock() {
   const commandIndex = signal(0);
   const dismissed = signal("");
   const matches = () => commandMatches(assistant.input());
+  const placeholder = () => {
+    const target = assistant.target();
+    if (assistant.job()) return "Message AI";
+    if (target?.kind === "calendar") return "Ask about these loaded events";
+    if (target?.kind === "mailbox") return "Ask about this mailbox search";
+    return "Ask about this mail";
+  };
   const commandsOpen = () =>
     assistant.open() && !assistant.historyMode() && editing() && assistant.input() !== dismissed() && matches().length > 0;
   effect(() => {
@@ -264,7 +282,7 @@ export function AssistantDock() {
               <ToolButton testID="agent-history-back" icon="back" label="Chat" onPress={() => assistant.leaveHistory()} />
             </If>
             <Icon name="agent" size={16} class={TEXT.secondary} />
-            <Text class={cx(TEXT.title, "line-clamp-1 flex-1")}>{assistant.title()}</Text>
+            <Text testID="assistant-title" class={cx(TEXT.title, "line-clamp-1 flex-1")}>{assistant.title()}</Text>
             <If when={!assistant.historyMode()}>
               <ToolButton icon="clock" iconOnly label="History..." onPress={() => assistant.showHistory()} />
             </If>
@@ -423,13 +441,21 @@ export function AssistantDock() {
                 onFocusIn={() => editing.set(true)}
                 onFocusOut={() => editing.set(false)}
               >
+                <If when={assistant.target()?.kind === "mailbox"}>
+                  <Checkbox
+                    testID="assistant-include-contacts"
+                    label="Include local contacts matching the search text"
+                    checked={assistant.includeContacts()}
+                    onChange={(e) => assistant.setIncludeContacts(e.checked)}
+                  />
+                </If>
                 <View class="flex-row items-end gap-2">
                 <View class="flex-1">
                   <Textarea
                     ref={(r) => (field = r)}
                     rows={2}
                     accessibilityLabel="Message AI"
-                    placeholder={assistant.job() ? "Message AI" : "Ask about this mail"}
+                    placeholder={placeholder()}
                     value={assistant.input()}
                     onChange={(e) => assistant.setInput(e.value)}
                   />

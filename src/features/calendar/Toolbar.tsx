@@ -6,6 +6,8 @@
 // the view switch across the width.
 import { Text, View, signal } from "nsh";
 import * as Keys from "../../keys/keymap";
+import { hasCommand, runCommand } from "../../keys/commands";
+import { assistant } from "../assistant/store";
 import * as Calendar from "../../mail/calendar/calendar";
 import { formatDate, MONTHS } from "../../mail/calendar/format";
 import { ActionBar, ActionBarGroup, Calendar as DayPicker, Popover, SegmentedControl, Spinner, ToolButton, cx, TEXT } from "../../ui";
@@ -96,6 +98,27 @@ function ViewSwitch(props: { fill?: boolean }) {
   );
 }
 
+function AskAI() {
+  const open = () => assistant.open() && assistant.target()?.kind === "calendar";
+  return (
+    <If when={hasCommand("askAgent")}>
+      <ToolButton
+        testID="calendar-ask-ai"
+        label={open() ? "Close AI" : "Ask AI about loaded events..."}
+        icon="sparkles"
+        iconOnly
+        selected={open()}
+        shortcut={shortcut("askAgent")}
+        disabled={controller.noCalendars() || controller.loading() || composer.opened() || !assistant.available()}
+        onPress={() => {
+          if (open()) assistant.close();
+          else runCommand("askAgent");
+        }}
+      />
+    </If>
+  );
+}
+
 function WideToolbar() {
   return (
     <ActionBar testID="calendar-toolbar" label="Calendar" edge="top">
@@ -106,6 +129,7 @@ function WideToolbar() {
       </ActionBarGroup>
       <View class="flex-1" />
       <View class="flex-row items-center gap-2">
+        <AskAI />
         <ToolButton testID="calendar-new-event" label="Create event..." icon="addEvent" shortcut={shortcut("createEvent")}
           disabled={controller.noCalendars()} onPress={() => composer.begin()} />
         <If when={controller.loading()}>
@@ -132,6 +156,7 @@ function NarrowToolbar() {
           <Spinner size={14} label="Loading calendars" />
         </If>
         <ToolButton testID="calendar-today" label="Today" shortcut={shortcut("calendarToday")} onPress={() => view.goToday()} />
+        <AskAI />
         <ToolButton testID="calendar-new-event" label="Create event..." icon="addEvent" iconOnly shortcut={shortcut("createEvent")}
           disabled={controller.noCalendars()} onPress={() => composer.begin()} />
       </ActionBar>
